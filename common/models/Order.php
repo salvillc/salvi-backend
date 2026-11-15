@@ -57,9 +57,23 @@ use yii\helpers\ArrayHelper;
  * @property Cart|ActiveQuery          $cart
  * @property int                       $avg_time
  * @property int                       $one_day_shipment
+ * @property string|null               $carrier
+ * @property string|null               $ttn
+ * @property string|null               $budget_name
+ * @property float|null                $budget_balance
+ * @property-read OrderStatusHistory[] $statusHistory
  */
 class Order extends ActiveRecord
 {
+	// Статусы Salvi v2 (Разделы 2 и 12.1 ТЗ)
+	const STATUS_V2_ON_APPROVE = 10;
+	const STATUS_V2_ACCEPTED = 20;
+	const STATUS_V2_IN_PROGRESS = 30;
+	const STATUS_V2_PARTIALLY_SHIPPED = 40;
+	const STATUS_V2_SHIPPED = 50;
+	const STATUS_V2_CANCELLED = 60;
+
+	// Legacy статусы (для обратной совместимости)
 	const STATUS_OPEN = 0;
 	
 	const STATUS_ON_APPROVE = 1;
@@ -122,8 +136,8 @@ class Order extends ActiveRecord
 				'integer',
 			],
 			[['one_day_shipment'], 'boolean'],
-			[['total_sum'], 'number'],
-			[['comment', 'ro_number'], 'string', 'max' => 255],
+			[['total_sum', 'budget_balance'], 'number'],
+			[['comment', 'ro_number', 'carrier', 'ttn', 'budget_name'], 'string', 'max' => 255],
 		];
 	}
 	
@@ -180,11 +194,56 @@ class Order extends ActiveRecord
 	public static function statuses()
 	{
 		$result = [
+			// Статусы Salvi v2 (Раздел 2 и 12.1 ТЗ)
+			self::STATUS_V2_ON_APPROVE => [
+				'id' => self::STATUS_V2_ON_APPROVE,
+				'name' => 'На узгодженні',
+				'color' => '#F24949',
+				'class' => 'red',
+			],
+			self::STATUS_V2_ACCEPTED => [
+				'id' => self::STATUS_V2_ACCEPTED,
+				'name' => 'Замовлення прийнято',
+				'color' => '#5578EB',
+				'class' => 'blue',
+			],
+			self::STATUS_V2_IN_PROGRESS => [
+				'id' => self::STATUS_V2_IN_PROGRESS,
+				'name' => 'Замовлення в роботі',
+				'color' => '#FCBD00',
+				'class' => 'orange',
+			],
+			self::STATUS_V2_PARTIALLY_SHIPPED => [
+				'id' => self::STATUS_V2_PARTIALLY_SHIPPED,
+				'name' => 'Частково відвантажено',
+				'color' => '#82c2b4',
+				'class' => 'light-blue',
+			],
+			self::STATUS_V2_SHIPPED => [
+				'id' => self::STATUS_V2_SHIPPED,
+				'name' => 'Відвантажено в повному обсязі',
+				'color' => '#64DD17',
+				'class' => 'green',
+			],
+			self::STATUS_V2_CANCELLED => [
+				'id' => self::STATUS_V2_CANCELLED,
+				'name' => 'Скасовано',
+				'color' => '#ff7b5a',
+				'class' => 'light-brown',
+			],
+
+			// Legacy статусы (для обратной совместимости незавершенных/архивных заказов)
 			self::STATUS_OPEN => [
 				'id' => self::STATUS_OPEN,
 				'name' => 'Відкрите',
 				'color' => '#FCBD00',
 				'class' => 'orange',
+			],
+			self::STATUS_ON_APPROVE => [
+				'id' => self::STATUS_ON_APPROVE,
+				'name' => 'На узгодженні',
+				'color' => '#F24949',
+				'class' => 'red',
 			],
 			self::STATUS_MODERATION => [
 				'id' => self::STATUS_MODERATION,
@@ -197,12 +256,6 @@ class Order extends ActiveRecord
 				'name' => 'Модеровано',
 				'color' => '#9A7171',
 				'class' => 'brown',
-			],
-			self::STATUS_ON_APPROVE => [
-				'id' => self::STATUS_ON_APPROVE,
-				'name' => 'На узгодженні',
-				'color' => '#F24949',
-				'class' => 'red',
 			],
 			self::STATUS_AT_MANAGER => [
 				'id' => self::STATUS_AT_MANAGER,
@@ -255,30 +308,31 @@ class Order extends ActiveRecord
 	{
 		switch ($status)
 		{
+			// Новые коды обмена 1С (Раздел 12.1 ТЗ)
+			case self::STATUS_V2_IN_PROGRESS:
+				return self::statuses()[self::STATUS_V2_IN_PROGRESS];
+			case self::STATUS_V2_PARTIALLY_SHIPPED:
+				return self::statuses()[self::STATUS_V2_PARTIALLY_SHIPPED];
+			case self::STATUS_V2_SHIPPED:
+				return self::statuses()[self::STATUS_V2_SHIPPED];
+			case self::STATUS_V2_CANCELLED:
+				return self::statuses()[self::STATUS_V2_CANCELLED];
+			case self::STATUS_V2_ON_APPROVE:
+				return self::statuses()[self::STATUS_V2_ON_APPROVE];
+			case self::STATUS_V2_ACCEPTED:
+				return self::statuses()[self::STATUS_V2_ACCEPTED];
+
+			// Старые коды обмена 1С (1-5)
 			case 1:
-				{
-					return self::statuses()[self::STATUS_AT_SUPPLIER];
-				}
-			
+				return self::statuses()[self::STATUS_AT_SUPPLIER];
 			case 2:
-				{
-					return self::statuses()[self::STATUS_ON_PROVISION];
-				}
-			
+				return self::statuses()[self::STATUS_ON_PROVISION];
 			case 3:
-				{
-					return self::statuses()[self::STATUS_COMPLETED];
-				}
-			
+				return self::statuses()[self::STATUS_COMPLETED];
 			case 4:
-				{
-					return self::statuses()[self::STATUS_TRANSPORT_SERVICE];
-				}
-			
+				return self::statuses()[self::STATUS_TRANSPORT_SERVICE];
 			case 5:
-				{
-					return self::statuses()[self::STATUS_RECEIVED];
-				}
+				return self::statuses()[self::STATUS_RECEIVED];
 		}
 		
 		return null;
@@ -1358,5 +1412,110 @@ class Order extends ActiveRecord
 		$this->comment = $comment;
 		
 		return $this->save();
+	}
+
+	/**
+	 * @return ActiveQuery
+	 */
+	public function getStatusHistory()
+	{
+		return $this->hasMany(OrderStatusHistory::class, ['order_id' => 'id'])
+			->orderBy(['id' => SORT_DESC]);
+	}
+
+	/**
+	 * Режим отображения построчных статусов (Раздел 6.1 ТЗ):
+	 * Собирает множество непустых дат отгрузки по всем неотменённым позициям (date_shipped и date_expected).
+	 * Если уникальная дата одна — режим «одна дата» ('single_date').
+	 * Если дат две и более — режим «разные даты» ('different_dates').
+	 * Если заказ частично отгружен (код 40) — режим 'different_dates'.
+	 * Пока заказ не дошёл до статуса «Замовлення в роботі» (код 30) — режим 'single_date'.
+	 *
+	 * @return string 'single_date'|'different_dates'
+	 */
+	public function getDisplayMode(): string
+	{
+		if ($this->status < self::STATUS_V2_IN_PROGRESS) {
+			return 'single_date';
+		}
+
+		if ($this->status === self::STATUS_V2_PARTIALLY_SHIPPED) {
+			return 'different_dates';
+		}
+
+		$dates = [];
+		foreach ($this->product as $prod) {
+			if ($prod->canceled) {
+				continue;
+			}
+			if (!empty($prod->date_shipped)) {
+				$dates[$prod->date_shipped] = true;
+			}
+			if (!empty($prod->date_expected)) {
+				$dates[$prod->date_expected] = true;
+			}
+		}
+
+		return count($dates) > 1 ? 'different_dates' : 'single_date';
+	}
+
+	/**
+	 * Счётчики для чипов-фильтров над таблицей товаров (Раздел 6.2 и 12.3 ТЗ).
+	 *
+	 * @return array ['all' => int, 'shipped' => int, 'partially_shipped' => int, 'not_shipped' => int]
+	 */
+	public function getChipsCounters(): array
+	{
+		$counts = [
+			'all' => 0,
+			'shipped' => 0,
+			'partially_shipped' => 0,
+			'not_shipped' => 0,
+		];
+
+		foreach ($this->product as $prod) {
+			if ($prod->canceled) {
+				continue;
+			}
+			$counts['all']++;
+
+			$status = $prod->getItemStatus();
+			if ($status === OrderProduct::ITEM_STATUS_SHIPPED) {
+				$counts['shipped']++;
+			} elseif ($status === OrderProduct::ITEM_STATUS_PARTIALLY_SHIPPED) {
+				$counts['partially_shipped']++;
+			} elseif ($status === OrderProduct::ITEM_STATUS_NOT_SHIPPED) {
+				$counts['not_shipped']++;
+			}
+		}
+
+		return $counts;
+	}
+
+	/**
+	 * Ссылка на трекинг посылки по ТТН и перевозчику (Раздел 5 ТЗ).
+	 * Нова Пошта: https://novaposhtaglobal.ua/track/?Tracking_ID={номер_ТТН}
+	 * Міст Експрес: https://ua.meest.com/parcel-track
+	 *
+	 * @return string|null
+	 */
+	public function getTrackingUrl(): ?string
+	{
+		if (empty($this->ttn) || empty($this->carrier)) {
+			return null;
+		}
+
+		$carrier = trim($this->carrier);
+		$ttn = trim($this->ttn);
+
+		if ($carrier === 'Нова Пошта') {
+			return 'https://novaposhtaglobal.ua/track/?Tracking_ID=' . urlencode($ttn);
+		}
+
+		if ($carrier === 'Міст Експрес') {
+			return 'https://ua.meest.com/parcel-track';
+		}
+
+		return null;
 	}
 }

@@ -43,6 +43,11 @@ use yii\helpers\ArrayHelper;
  * @property int $catalog
  * @property int $on_approve_quantity
  * @property boolean $is_delete
+ * @property float $quantity_shipped
+ * @property string|null $date_shipped
+ * @property string|null $date_expected
+ * @property int $canceled
+ * @property int|null $canceled_at
  */
 class OrderProduct extends ActiveRecord
 {
@@ -55,6 +60,11 @@ class OrderProduct extends ActiveRecord
     const NOT_APPROVED = 0;
     const APPROVED_ALL = 1;
     const APPROVED_PART = 2;
+
+    // Построчные статусы Salvi v2 (Раздел 6.3 ТЗ)
+    const ITEM_STATUS_NOT_SHIPPED = 'not_shipped';
+    const ITEM_STATUS_PARTIALLY_SHIPPED = 'partially_shipped';
+    const ITEM_STATUS_SHIPPED = 'shipped';
 
     /**
      * {@inheritdoc}
@@ -72,11 +82,12 @@ class OrderProduct extends ActiveRecord
         return [
             [['order_id', 'product_id', 'created_at', 'updated_at', 'view_only', 'custom',
                 'approved', 'approved_quantity', 'spec_quantity', 'start_quantity', 'catalog',
-                'on_approve_quantity'], 'integer'],
-            [['price', 'total_sum','quantity'], 'number'],
+                'on_approve_quantity', 'canceled_at'], 'integer'],
+            [['price', 'total_sum', 'quantity', 'quantity_shipped'], 'number'],
             [['product_uuid', 'name'], 'string', 'max' => 255],
+            [['date_shipped', 'date_expected'], 'string', 'max' => 32],
             [['comment', 'parent_category_uuid'], 'string'],
-            ['is_delete', 'boolean']
+            [['is_delete', 'canceled'], 'boolean']
         ];
     }
 
@@ -371,5 +382,63 @@ class OrderProduct extends ActiveRecord
     {
         return $this->hasOne(OrderProductHistory::class, ['order_product_id' => 'id'])
             ->orderBy(['id' => SORT_DESC]);
+    }
+
+    /**
+     * Построчный статус позиции (Раздел 6.3 ТЗ).
+     * Отменённая позиция (canceled = true) построчного статуса не получает (возвращает null).
+     *
+     * @return string|null
+     */
+    public function getItemStatus(): ?string
+    {
+        if ($this->canceled) {
+            return null;
+        }
+
+        $shipped = (float)$this->quantity_shipped;
+        $total = (float)$this->quantity;
+
+        if ($shipped <= 0) {
+            return self::ITEM_STATUS_NOT_SHIPPED;
+        }
+
+        if ($shipped < $total) {
+            return self::ITEM_STATUS_PARTIALLY_SHIPPED;
+        }
+
+        return self::ITEM_STATUS_SHIPPED;
+    }
+
+    /**
+     * Человекочитаемое название построчного статуса на украинском языке.
+     *
+     * @return string|null
+     */
+    public function getItemStatusName(): ?string
+    {
+        $status = $this->getItemStatus();
+        switch ($status) {
+            case self::ITEM_STATUS_NOT_SHIPPED:
+                return 'Не відвантажено';
+            case self::ITEM_STATUS_PARTIALLY_SHIPPED:
+                return 'Відвантажено частково';
+            case self::ITEM_STATUS_SHIPPED:
+                return 'Відвантажено';
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Расчет неотгруженного остатка по позиции (Раздел 6.3 и 12.3 ТЗ):
+     * quantity − quantity_shipped
+     *
+     * @return float
+     */
+    public function getRemainingQuantity(): float
+    {
+        $rem = (float)$this->quantity - (float)$this->quantity_shipped;
+        return $rem > 0 ? $rem : 0.0;
     }
 }

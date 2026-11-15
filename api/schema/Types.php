@@ -90,6 +90,8 @@ class Types
     private static $orderProductPagination;
     private static $orderDashboard;
     private static $orderDashboardPagination;
+    private static $orderStatusHistory;
+    private static $orderChipsCounters;
 
     private static $status;
 
@@ -469,6 +471,16 @@ class Types
     public static function orderProductStatus()
     {
         return self::$orderProductStatus ?: (self::$orderProductStatus = new OrderProductStatusType());
+    }
+
+    public static function orderStatusHistory()
+    {
+        return self::$orderStatusHistory ?: (self::$orderStatusHistory = new OrderStatusHistoryType());
+    }
+
+    public static function orderChipsCounters()
+    {
+        return self::$orderChipsCounters ?: (self::$orderChipsCounters = new OrderChipsCountersType());
     }
 
     public static function orderProductPagination()

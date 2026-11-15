@@ -18,6 +18,7 @@ use common\models\Category;
 use common\models\Order;
 use common\models\OrderProductChangeHistory;
 use common\models\OrderProduct;
+use common\models\OrderStatusHistory;
 use common\models\Product;
 use common\models\User;
 use Yii;
@@ -38,11 +39,11 @@ class IntegrationController extends RestController
         $behaviors = parent::behaviors();
         $behaviors['access'] = [
             'class' => AccessControl::className(),
-            'only'  => ['orders', 'product', 'update-product'],
+            'only'  => ['orders', 'product', 'update-product', 'update-orders'],
             'rules' => [
                 [
                     'allow'   => true,
-                    'actions' => ['orders', 'product', 'update-product'],
+                    'actions' => ['orders', 'product', 'update-product', 'update-orders'],
                     'roles'   => ['@'],
 //                    'ips' => ['127.0.0.1']
                 ],
@@ -176,6 +177,298 @@ class IntegrationController extends RestController
 			$array['total'] = $total;
 
 			return $this->successResponse($array);
+	}
+
+	/**
+	 * Приём обновлений заказов от 1С (Разделы 11 и 12 ТЗ Salvi v2).
+	 * Метод: POST /integration/update-orders
+	 * Авторизация: Bearer JWT.
+	 *
+	 * @param array|null $requestData
+	 * @return array
+	 */
+	public function actionUpdateOrders(?array $requestData = null): array
+	{
+		if ($requestData === null) {
+			if (Yii::$app->request instanceof \yii\web\Request) {
+				$requestData = Yii::$app->request->getBodyParams() ?: Yii::$app->request->post();
+			} else {
+				$requestData = [];
+			}
+		}
+
+		// Логирование входящего пакета
+		try {
+			$date = date('Y-m-d');
+			$logDir = Yii::getAlias('@runtime/logs/orders');
+			if (!is_dir($logDir)) {
+				@mkdir($logDir, 0775, true);
+			}
+			$file = $logDir . '/update_orders_' . $date . '.log';
+			$logLine = "\r\n[" . date('Y-m-d H:i:s') . "] 1C UPDATE ORDERS:\r\n" . json_encode($requestData, JSON_UNESCAPED_UNICODE) . "\r\n";
+			@file_put_contents($file, $logLine, FILE_APPEND);
+		} catch (\Throwable $e) {
+			Yii::error('Failed to write 1C update log: ' . $e->getMessage(), 'integration');
+		}
+
+		if (!isset($requestData['orders']) || !is_array($requestData['orders'])) {
+			return $this->failResponse([
+				'message' => 'Некоректний або порожній масив orders',
+				'ok' => [],
+				'fail' => [],
+			]);
+		}
+
+		$ok = [];
+		$fail = [];
+		$now = time();
+
+		foreach ($requestData['orders'] as $orderImport) {
+			$orderId = isset($orderImport['id']) ? (int)str_ireplace(' ', '', (string)$orderImport['id']) : 0;
+			if ($orderId <= 0) {
+				continue;
+			}
+
+			/** @var Order|null $order */
+			$order = Order::findOne($orderId);
+			if (!$order) {
+				$fail[] = $orderId;
+				continue;
+			}
+
+			// Валидация состава товаров (Разделы 11.2 и 12.2)
+			// 1) uuid не должен дублироваться в рамках одного заказа
+			// 2) quantity_shipped не может превышать quantity
+			if (!isset($orderImport['products']) || !is_array($orderImport['products'])) {
+				$fail[] = $orderId;
+				continue;
+			}
+
+			$seenUuids = [];
+			$hasValidationError = false;
+			foreach ($orderImport['products'] as $pCheck) {
+				$uuid = trim((string)($pCheck['uuid'] ?? ''));
+				$qty = (float)($pCheck['quantity'] ?? 0);
+				$shipped = (float)($pCheck['quantity_shipped'] ?? 0);
+
+				if (empty($uuid) || isset($seenUuids[$uuid]) || $shipped > $qty) {
+					$hasValidationError = true;
+					break;
+				}
+				$seenUuids[$uuid] = true;
+			}
+
+			if ($hasValidationError) {
+				$fail[] = $orderId;
+				continue;
+			}
+
+			$transaction = Yii::$app->db->beginTransaction();
+			try {
+				// 1. Обновление статуса заказа
+				if (isset($orderImport['status'])) {
+					$rawStatusCode = (int)$orderImport['status'];
+					$statusInfo = Order::getStatusBy1cStatus($rawStatusCode);
+					if ($statusInfo !== null) {
+						$targetStatus = $statusInfo['id'];
+						if ($order->status != $targetStatus) {
+							$order->status = $targetStatus;
+						}
+						// Фиксация в истории статусов ровно один раз
+						OrderStatusHistory::record(
+							$order->id,
+							$targetStatus,
+							$orderImport['carrier'] ?? $order->carrier,
+							$orderImport['ttn'] ?? $order->ttn,
+							$now
+						);
+					}
+				}
+
+				// 2. Обновление суммы заказа
+				if (isset($orderImport['total'])) {
+					$order->total_sum = (float)$orderImport['total'];
+				}
+
+				// 3. Обновление даты доставки
+				if (!empty($orderImport['delivery_date'])) {
+					$delDateTimestamp = strtotime($orderImport['delivery_date']);
+					if ($delDateTimestamp !== false && $delDateTimestamp > 0) {
+						$order->delivery_date = $delDateTimestamp;
+					}
+				}
+
+				// 4. Обновление перевозчика и ТТН
+				if (isset($orderImport['carrier'])) {
+					$order->carrier = trim((string)$orderImport['carrier']);
+				}
+				if (isset($orderImport['ttn'])) {
+					$order->ttn = trim((string)$orderImport['ttn']);
+				}
+
+				$order->updated_at = $now;
+				if (!$order->save(false)) {
+					throw new \Exception("Не вдалося зберегти замовлення {$orderId}");
+				}
+
+				// 5. Обновление состава товаров и фиксация изменений
+				/** @var OrderProduct[] $existingProducts */
+				$existingProducts = OrderProduct::find()
+					->where(['order_id' => $order->id])
+					->all();
+
+				$existingByUuid = [];
+				foreach ($existingProducts as $ep) {
+					if (!empty($ep->product_uuid)) {
+						$existingByUuid[$ep->product_uuid] = $ep;
+					}
+				}
+
+				$incomingUuids = [];
+
+				foreach ($orderImport['products'] as $pData) {
+					$uuid = trim((string)$pData['uuid']);
+					$incomingUuids[$uuid] = true;
+
+					$qty = (float)($pData['quantity'] ?? 0);
+					$price = (float)($pData['price'] ?? 0);
+					$shipped = (float)($pData['quantity_shipped'] ?? 0);
+					$dateShipped = !empty($pData['date_shipped']) ? trim((string)$pData['date_shipped']) : null;
+					$dateExpected = !empty($pData['date_expected']) ? trim((string)$pData['date_expected']) : null;
+					$canceled = !empty($pData['canceled']) ? 1 : 0;
+
+					if (isset($existingByUuid[$uuid])) {
+						$ep = $existingByUuid[$uuid];
+
+						// А) Проверка на отмену позиции (canceled)
+						if ($canceled && !$ep->canceled) {
+							$ep->canceled = 1;
+							$ep->canceled_at = $now;
+
+							$history = new OrderProductChangeHistory();
+							$history->order_id = $order->id;
+							$history->product_id = $ep->product_id;
+							$history->product_uuid = $uuid;
+							$history->name = $ep->name;
+							$history->quantity = $qty;
+							$history->price = $price;
+							$history->total_sum = round($qty * $price, 2);
+							$history->type_event = 'canceled';
+							$history->created_at = $now;
+							$history->save(false);
+						} elseif (!$canceled && $ep->canceled) {
+							$ep->canceled = 0;
+							$ep->canceled_at = null;
+						}
+
+						// Б) Проверка на изменение количества
+						$qtyDelta = $qty - (float)$ep->quantity;
+						if (abs($qtyDelta) > 0.0001 && !$canceled) {
+							$history = new OrderProductChangeHistory();
+							$history->order_id = $order->id;
+							$history->product_id = $ep->product_id;
+							$history->product_uuid = $uuid;
+							$history->name = $ep->name;
+							$history->quantity = abs($qtyDelta);
+							$history->price = $price;
+							$history->total_sum = round($qtyDelta * $price, 2);
+							$history->type_event = $qtyDelta > 0 ? 'add' : 'delete';
+							$history->created_at = $now;
+							$history->save(false);
+						}
+
+						// В) Проверка на изменение цены
+						$priceDelta = $price - (float)$ep->price;
+						if (abs($priceDelta) > 0.001 && abs($qtyDelta) <= 0.0001 && !$canceled) {
+							$history = new OrderProductChangeHistory();
+							$history->order_id = $order->id;
+							$history->product_id = $ep->product_id;
+							$history->product_uuid = $uuid;
+							$history->name = $ep->name;
+							$history->quantity = $qty;
+							$history->price = abs($priceDelta);
+							$history->total_sum = round($qty * $priceDelta, 2);
+							$history->type_event = $priceDelta > 0 ? 'add' : 'delete';
+							$history->created_at = $now;
+							$history->save(false);
+						}
+
+						$ep->quantity = $qty;
+						$ep->price = $price;
+						$ep->total_sum = round($qty * $price, 2);
+						$ep->quantity_shipped = $shipped;
+						$ep->date_shipped = $dateShipped;
+						$ep->date_expected = $dateExpected;
+						$ep->updated_at = $now;
+						$ep->save(false);
+					} else {
+						// Г) Добавление нового товара
+						/** @var Product|null $productInDb */
+						$productInDb = Product::find()->where(['uuid' => $uuid])->one();
+
+						$newEp = new OrderProduct();
+						$newEp->order_id = $order->id;
+						$newEp->product_uuid = $uuid;
+						$newEp->product_id = $productInDb ? $productInDb->id : 0;
+						$newEp->name = $productInDb ? $productInDb->name : ($pData['name'] ?? '');
+						$newEp->quantity = $qty;
+						$newEp->price = $price;
+						$newEp->total_sum = round($qty * $price, 2);
+						$newEp->quantity_shipped = $shipped;
+						$newEp->date_shipped = $dateShipped;
+						$newEp->date_expected = $dateExpected;
+						$newEp->canceled = $canceled;
+						$newEp->canceled_at = $canceled ? $now : null;
+						$newEp->created_at = $now;
+						$newEp->updated_at = $now;
+						$newEp->save(false);
+
+						$history = new OrderProductChangeHistory();
+						$history->order_id = $order->id;
+						$history->product_id = $newEp->product_id;
+						$history->product_uuid = $uuid;
+						$history->name = $newEp->name;
+						$history->quantity = $qty;
+						$history->price = $price;
+						$history->total_sum = round($qty * $price, 2);
+						$history->type_event = 'add';
+						$history->created_at = $now;
+						$history->save(false);
+					}
+				}
+
+				// Д) Товары, отсутствующие в пакете, считаются удалёнными (Раздел 12.2)
+				foreach ($existingProducts as $ep) {
+					if (!empty($ep->product_uuid) && !isset($incomingUuids[$ep->product_uuid])) {
+						$history = new OrderProductChangeHistory();
+						$history->order_id = $order->id;
+						$history->product_id = $ep->product_id;
+						$history->product_uuid = $ep->product_uuid;
+						$history->name = $ep->name;
+						$history->quantity = $ep->quantity;
+						$history->price = $ep->price;
+						$history->total_sum = round($ep->quantity * $ep->price, 2);
+						$history->type_event = 'delete';
+						$history->created_at = $now;
+						$history->save(false);
+
+						$ep->delete();
+					}
+				}
+
+				$transaction->commit();
+				$ok[] = $orderId;
+			} catch (\Throwable $e) {
+				$transaction->rollBack();
+				Yii::error("Order {$orderId} 1C update error: " . $e->getMessage() . "\n" . $e->getTraceAsString(), 'integration');
+				$fail[] = $orderId;
+			}
+		}
+
+		return $this->successResponse([
+			'ok' => $ok,
+			'fail' => $fail,
+		]);
 	}
 
 	public function actionImportOrders()

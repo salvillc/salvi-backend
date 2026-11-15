@@ -82,6 +82,29 @@ class OrderProductType extends BasicType
                     'is_strict_multiplicity'  => Type::boolean(),
                     'is_temperature_conditions'  => Type::boolean(),
                     'discount_price'  =>  Type::float(),
+                    'quantity_shipped' => Type::float(),
+                    'date_shipped' => Type::string(),
+                    'date_expected' => Type::string(),
+                    'canceled' => Type::boolean(),
+                    'canceled_at' => Type::int(),
+                    'item_status' => [
+                        self::FIELD_TYPE => Type::string(),
+                        self::FIELD_RESOLVE => function (OrderProduct $model) {
+                            return $model->getItemStatus();
+                        }
+                    ],
+                    'item_status_name' => [
+                        self::FIELD_TYPE => Type::string(),
+                        self::FIELD_RESOLVE => function (OrderProduct $model) {
+                            return $model->getItemStatusName();
+                        }
+                    ],
+                    'remaining_quantity' => [
+                        self::FIELD_TYPE => Type::float(),
+                        self::FIELD_RESOLVE => function (OrderProduct $model) {
+                            return $model->getRemainingQuantity();
+                        }
+                    ],
                 ];
             }
         ];

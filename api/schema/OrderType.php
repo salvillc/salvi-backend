@@ -125,6 +125,46 @@ class OrderType extends BasicType
                         }
                     ],
 	                'ttn'                           => Type::string(),
+	                'carrier'                       => Type::string(),
+	                'budget_name'                   => [
+		                self::FIELD_TYPE    => Type::string(),
+		                self::FIELD_RESOLVE => function (Order $order) {
+			                return $order->budget_name ?: ($order->budget ? $order->budget->name : '');
+		                }
+	                ],
+	                'budget_balance'                => [
+		                self::FIELD_TYPE    => Type::float(),
+		                self::FIELD_RESOLVE => function (Order $order) {
+			                if ($order->budget_balance !== null) {
+				                return (float)$order->budget_balance;
+			                }
+			                return $order->budget ? (float)$order->budget->sum : null;
+		                }
+	                ],
+	                'display_mode'                  => [
+		                self::FIELD_TYPE    => Type::string(),
+		                self::FIELD_RESOLVE => function (Order $order) {
+			                return $order->getDisplayMode();
+		                }
+	                ],
+	                'chips_counters'                => [
+		                self::FIELD_TYPE    => Types::orderChipsCounters(),
+		                self::FIELD_RESOLVE => function (Order $order) {
+			                return $order->getChipsCounters();
+		                }
+	                ],
+	                'tracking_url'                  => [
+		                self::FIELD_TYPE    => Type::string(),
+		                self::FIELD_RESOLVE => function (Order $order) {
+			                return $order->getTrackingUrl();
+		                }
+	                ],
+	                'status_history'                => [
+		                self::FIELD_TYPE    => Type::listOf(Types::orderStatusHistory()),
+		                self::FIELD_RESOLVE => function (Order $order) {
+			                return $order->statusHistory;
+		                }
+	                ],
 	                'one_day_shipment'              => Type::boolean()
                 ];
             }

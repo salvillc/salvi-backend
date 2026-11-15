@@ -69,6 +69,9 @@ $config = [
             'enablePrettyUrl' => true,
             'showScriptName' => false,
             'rules' => [
+                'POST integration/update-orders' => 'v1/integration/update-orders',
+                'integration/update-orders' => 'v1/integration/update-orders',
+                'integration/<action:[\w-]+>' => 'v1/integration/<action>',
                 'promo/submit-order' => 'v1/landing/submit-order',
                 ['pattern' => 'promo/<slug:[\w-]+>/test', 'route' => 'v1/landing/view', 'verb' => 'GET'],
                 ['pattern' => 'promo/<slug:[\w-]+>', 'route' => 'v1/landing/view', 'verb' => 'GET'],

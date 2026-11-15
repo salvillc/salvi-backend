@@ -1029,7 +1029,7 @@ class OrderController extends RestController
 
 			if(!empty($original))
 			{
-				$result['product'][$item->id]['name'] = $original->name;
+				$result['product'][$item->id]['name'] = !empty($item->name) ? $item->name : $original->name;
 
 				$result['product'][$item->id]['sku'] = $original->sku;
 
