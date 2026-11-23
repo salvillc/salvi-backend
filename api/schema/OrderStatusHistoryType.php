@@ -43,10 +43,10 @@ class OrderStatusHistoryType extends BasicType
                             if (empty($model->ttn) || empty($model->carrier)) {
                                 return null;
                             }
-                            if ($model->carrier === 'Нова Пошта') {
-                                return 'https://novaposhtaglobal.ua/track/?Tracking_ID=' . urlencode($model->ttn);
+                            if (stripos($model->carrier, 'Нова Пошта') !== false || stripos($model->carrier, 'Nova Poshta') !== false) {
+                                return 'https://novaposhta.ua/tracking/' . urlencode(trim($model->ttn));
                             }
-                            if ($model->carrier === 'Міст Експрес') {
+                            if (stripos($model->carrier, 'Міст') !== false || stripos($model->carrier, 'Meest') !== false) {
                                 return 'https://ua.meest.com/parcel-track';
                             }
                             return null;

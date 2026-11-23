@@ -962,6 +962,16 @@ class Order extends ActiveRecord
 		if ($insert)
 		{
 			History::saveHistory(History::ORDER, $this->id);
+			$initialStatus = $this->coordination ? self::STATUS_V2_ON_APPROVE : self::STATUS_V2_ACCEPTED;
+			OrderStatusHistory::record($this->id, $initialStatus, $this->carrier, $this->ttn, $this->created_at ?: time());
+		}
+		elseif (isset($changedAttributes['status']) && $changedAttributes['status'] != $this->status)
+		{
+			$targetStatus = (int)$this->status;
+			if ($targetStatus == self::STATUS_OPEN) $targetStatus = self::STATUS_V2_ACCEPTED;
+			elseif ($targetStatus == self::STATUS_ON_APPROVE) $targetStatus = self::STATUS_V2_ON_APPROVE;
+			elseif ($targetStatus == self::STATUS_AT_SUPPLIER) $targetStatus = self::STATUS_V2_ACCEPTED;
+			OrderStatusHistory::record($this->id, $targetStatus, $this->carrier, $this->ttn, time());
 		}
 		parent::afterSave($insert, $changedAttributes);
 	}
@@ -1420,7 +1430,7 @@ class Order extends ActiveRecord
 	public function getStatusHistory()
 	{
 		return $this->hasMany(OrderStatusHistory::class, ['order_id' => 'id'])
-			->orderBy(['id' => SORT_DESC]);
+			->orderBy(['id' => SORT_ASC]);
 	}
 
 	/**
@@ -1494,7 +1504,7 @@ class Order extends ActiveRecord
 
 	/**
 	 * Ссылка на трекинг посылки по ТТН и перевозчику (Раздел 5 ТЗ).
-	 * Нова Пошта: https://novaposhtaglobal.ua/track/?Tracking_ID={номер_ТТН}
+	 * Нова Пошта: https://novaposhta.ua/tracking/{номер_ТТН}
 	 * Міст Експрес: https://ua.meest.com/parcel-track
 	 *
 	 * @return string|null
@@ -1508,11 +1518,11 @@ class Order extends ActiveRecord
 		$carrier = trim($this->carrier);
 		$ttn = trim($this->ttn);
 
-		if ($carrier === 'Нова Пошта') {
-			return 'https://novaposhtaglobal.ua/track/?Tracking_ID=' . urlencode($ttn);
+		if (stripos($carrier, 'Нова Пошта') !== false || stripos($carrier, 'Nova Poshta') !== false) {
+			return 'https://novaposhta.ua/tracking/' . urlencode($ttn);
 		}
 
-		if ($carrier === 'Міст Експрес') {
+		if (stripos($carrier, 'Міст') !== false || stripos($carrier, 'Meest') !== false) {
 			return 'https://ua.meest.com/parcel-track';
 		}
 
