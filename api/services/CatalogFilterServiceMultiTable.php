@@ -9,6 +9,7 @@ use yii\db\Query;
 use yii\db\Expression;
 use yii\helpers\ArrayHelper;
 use api\helpers\AppRequestHelper;
+use common\models\CategoryFilterProperty;
 use common\models\ProductFilters;
 use common\models\ProductProperty;
 use common\models\ProductPropertyValue;
@@ -19,13 +20,16 @@ class CatalogFilterServiceMultiTable
 
     protected $productIdsQuery;
 
+    protected $categoryId = null;
+
     protected $priceFrom = 0;
 
     protected $priceTo = 0;
 
-    public function __construct ($productIdsQuery)
+    public function __construct ($productIdsQuery, $categoryId = null)
     {
         $this->productIdsQuery = clone $productIdsQuery;
+        $this->categoryId = (is_numeric($categoryId) && (int)$categoryId > 0) ? (int)$categoryId : null;
         $this->requestFilters = $this->parseRequestFilters();
     }
 
@@ -93,6 +97,8 @@ class CatalogFilterServiceMultiTable
                 'id' => (int)$group['id'],
                 'slug' => $group['slug'],
                 'name' => $group['name'],
+                'display_type' => !empty($group['display_type']) ? $group['display_type'] : ProductProperty::DISPLAY_CHECKBOX,
+                'is_quick' => !empty($group['is_quick']),
                 'values' => $this->loadValues((int)$group['id'], $filters)
             ];
         }
@@ -102,13 +108,14 @@ class CatalogFilterServiceMultiTable
 
     private function getGroups (): array
     {
-        return (new Query())
+        $query = (new Query())
             ->select([
                 'pp.id',
                 'pp.name',
-                'pp.slug'
+                'pp.slug',
+                'pp.display_type',
+                'pp.sort',
             ])
-            ->distinct()
             ->from(['pp' => ProductProperty::tableName()])
             ->innerJoin(
                 ['pf' => ProductFilters::tableName()],
@@ -116,12 +123,50 @@ class CatalogFilterServiceMultiTable
             )
             ->where([
                 'pf.product_id' => $this->productIdsQuery
-            ])
-            ->orderBy([
-                'pp.sort' => SORT_ASC,
-                'pp.name' => SORT_ASC
-            ])
-            ->all();
+            ]);
+
+        if ($this->categoryId !== null) {
+            $query
+                ->addSelect([
+                    'category_sort' => 'cfp.sort',
+                    'is_quick' => 'cfp.is_quick',
+                ])
+                ->leftJoin(
+                    ['cfp' => CategoryFilterProperty::tableName()],
+                    'cfp.property_id = pp.id AND cfp.category_id = :catId',
+                    [':catId' => $this->categoryId]
+                )
+                ->groupBy([
+                    'pp.id',
+                    'pp.name',
+                    'pp.slug',
+                    'pp.display_type',
+                    'pp.sort',
+                    'cfp.sort',
+                    'cfp.is_quick',
+                ])
+                ->orderBy([
+                    new Expression('CASE WHEN cfp.sort IS NULL THEN 1 ELSE 0 END ASC'),
+                    'cfp.sort' => SORT_ASC,
+                    'pp.sort' => SORT_ASC,
+                    'pp.name' => SORT_ASC,
+                ]);
+        } else {
+            $query
+                ->groupBy([
+                    'pp.id',
+                    'pp.name',
+                    'pp.slug',
+                    'pp.display_type',
+                    'pp.sort',
+                ])
+                ->orderBy([
+                    'pp.sort' => SORT_ASC,
+                    'pp.name' => SORT_ASC,
+                ]);
+        }
+
+        return $query->all();
     }
 
     private function loadValues (int $propertyId, array $filters): array

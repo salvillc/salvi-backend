@@ -914,7 +914,7 @@ class SearchController extends RestController
 
             $productIdsQuery->select('product.id');
 
-            $catalogFilter = new CatalogFilterServiceMultiTable($productIdsQuery);
+            $catalogFilter = new CatalogFilterServiceMultiTable($productIdsQuery, $this->categoryId);
 
             $filters = $catalogFilter->getFilters();
 
@@ -1663,7 +1663,7 @@ class SearchController extends RestController
 
                 $productIdsQuery->select('product.id');
 
-                $catalogFilter = new CatalogFilterServiceMultiTable($productIdsQuery);
+                $catalogFilter = new CatalogFilterServiceMultiTable($productIdsQuery, $currentCategory['id']);
 
                 $cached['filters'] = $catalogFilter->getFilters();
 

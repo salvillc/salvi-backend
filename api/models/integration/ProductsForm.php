@@ -8,6 +8,7 @@
 
 namespace api\models\integration;
 
+use common\helpers\FilterCacheHelper;
 use yii\base\Model;
 use Yii;
 
@@ -55,13 +56,19 @@ class ProductsForm extends Model
     {
         $success = [];
         $error = [];
-        foreach ($this->products as $k => $product) {
-            $model = new ProductForm();
-            if ($model->load($product, '') && $model->validate() && $model->save()) {
-                $success[] = $k;
-            } else {
-                $error[] = $k;
+
+        FilterCacheHelper::suspend();
+        try {
+            foreach ($this->products as $k => $product) {
+                $model = new ProductForm();
+                if ($model->load($product, '') && $model->validate() && $model->save()) {
+                    $success[] = $k;
+                } else {
+                    $error[] = $k;
+                }
             }
+        } finally {
+            FilterCacheHelper::resume(false);
         }
 
         Yii::$app->cache->delete('CategoryPopular');

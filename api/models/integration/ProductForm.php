@@ -11,6 +11,7 @@ namespace api\models\integration;
 use api\helpers\NumberHelper;
 use api\job\UploadPhoto;
 use common\models\Category;
+use common\models\Config;
 use common\models\Product;
 use common\models\ProductCategory;
 use common\models\ProductFilter;
@@ -157,9 +158,13 @@ class ProductForm extends Model
 
             if ($product->save())
             {
-                ProductFilters::deleteAll([
-                    'product_id' => $product->id
-                ]);
+                $importPropsEnabled = Config::isImportPropsEnabled();
+
+                if ($importPropsEnabled) {
+                    ProductFilters::deleteAll([
+                        'product_id' => $product->id
+                    ]);
+                }
 
 //                    Yii::$app->cache->delete('product_filter_properties');
 //                    Yii::$app->cache->delete('product_filter_values');
@@ -167,94 +172,97 @@ class ProductForm extends Model
                 $properties = $this->getPropertyCache();
                 $values = $this->getValueCache();
 
-                foreach ($this->props as $prop)
-                {
-                    if (empty($prop['attr']) || empty($prop['value']))
+                if ($importPropsEnabled && is_array($this->props)) {
+                    foreach ($this->props as $prop)
                     {
-                        continue;
-                    }
-
-                    $propertyName = trim($prop['attr']);
-                    $propertySlug = Inflector::slug($propertyName);
-
-                    $valueName = trim($prop['value']);
-                    $valueSlug = Inflector::slug(str_replace(',', '-', $valueName));
-
-                    $property = $properties[$propertySlug] ?? null;
-
-
-                    if ($property === null)
-                    {
-                        $property = new ProductProperty();
-                        $property->name = $propertyName;
-                        $property->slug = $propertySlug;
-                        $property->sort = count($properties);
-
-                        $property->save();
-
-                        Yii::$app->cache->delete('product_filter_properties');
-
-                        $properties = $this->getPropertyCache();
-
-                        $property = $properties[$propertySlug];
-                    }
-
-                    $value = $values[$property['id']][$valueSlug] ?? null;
-
-                    if ($value === null)
-                    {
-                        $sort = 0;
-
-                        if(isset($values[$property['id']]) && isset($values[$property['id']][$valueSlug]))
+                        if (empty($prop['attr']) || empty($prop['value']))
                         {
-                            $sort = $values[$property['id']][$valueSlug]['sort'] + 1;
+                            continue;
                         }
-                        else
+
+                        $propertyName = trim($prop['attr']);
+                        $propertySlug = Inflector::slug($propertyName);
+
+                        $valueName = trim($prop['value']);
+                        $valueSlug = Inflector::slug(str_replace(',', '-', $valueName));
+
+                        $property = $properties[$propertySlug] ?? null;
+
+
+                        if ($property === null)
                         {
-                            foreach ($values as $keyValue => $valuesList)
+                            $property = new ProductProperty();
+                            $property->name = $propertyName;
+                            $property->slug = $propertySlug;
+                            $property->sort = count($properties);
+
+                            $property->save();
+
+                            Yii::$app->cache->delete('product_filter_properties');
+
+                            $properties = $this->getPropertyCache();
+
+                            $property = $properties[$propertySlug];
+                        }
+
+                        $value = $values[$property['id']][$valueSlug] ?? null;
+
+                        if ($value === null)
+                        {
+                            $sort = 0;
+
+                            if(isset($values[$property['id']]) && isset($values[$property['id']][$valueSlug]))
                             {
-                                foreach ($valuesList as $value)
+                                $sort = $values[$property['id']][$valueSlug]['sort'] + 1;
+                            }
+                            else
+                            {
+                                foreach ($values as $keyValue => $valuesList)
                                 {
-                                    ++$sort;
+                                    foreach ($valuesList as $value)
+                                    {
+                                        ++$sort;
+                                    }
                                 }
+
+                                ++$sort;
                             }
 
-                            ++$sort;
+
+                            $value = new ProductPropertyValue();
+                            $value->property_id = $property['id'];
+                            $value->name = $valueName;
+                            $value->slug = $valueSlug;
+                            $value->sort = $sort;
+                            $value->save();
+
+                            Yii::$app->cache->delete('product_filter_values');
+
+                            $values = $this->getValueCache();
+
+                            $value = $values[$property['id']][$valueSlug];
                         }
 
+                        try
+                        {
+                            $filter = new ProductFilters();
+                            $filter->product_id = $product->id;
+                            $filter->property_id = $property['id'];
+                            $filter->value_id = $value['id'];
 
-                        $value = new ProductPropertyValue();
-                        $value->property_id = $property['id'];
-                        $value->name = $valueName;
-                        $value->slug = $valueSlug;
-                        $value->sort = $sort;
-                        $value->save();
-
-                        Yii::$app->cache->delete('product_filter_values');
-
-                        $values = $this->getValueCache();
-
-                        $value = $values[$property['id']][$valueSlug];
-                    }
-
-                    try
-                    {
-                        $filter = new ProductFilters();
-                        $filter->product_id = $product->id;
-                        $filter->property_id = $property['id'];
-                        $filter->value_id = $value['id'];
-
-                        $filter->save(false);
-                    }
-                    catch (\Exception $e)
-                    {
+                            $filter->save(false);
+                        }
+                        catch (\Exception $e)
+                        {
 //                        echo '<pre>';
 //                        print_r($e->getMessage());
 //                        echo '</pre>';
+                        }
                     }
                 }
 
 
+                /*
                 if ($brand && $brand->uuid != '00000000-0000-0000-0000-000000000000')
                 {
                     $properties = $properties ?? $this->getPropertyCache();
@@ -322,12 +330,22 @@ class ProductForm extends Model
                         $value = $values[$property['id']][$valueSlug];
                     }
 
-                    $filter = new ProductFilters();
-                    $filter->product_id = $product->id;
-                    $filter->property_id = $property['id'];
-                    $filter->value_id = $value['id'];
-                    $filter->save(false);
+                    $shouldSaveBrandFilter = $importPropsEnabled || !ProductFilters::find()
+                        ->where([
+                            'product_id' => $product->id,
+                            'property_id' => $property['id'],
+                        ])
+                        ->exists();
+
+                    if ($shouldSaveBrandFilter) {
+                        $filter = new ProductFilters();
+                        $filter->product_id = $product->id;
+                        $filter->property_id = $property['id'];
+                        $filter->value_id = $value['id'];
+                        $filter->save(false);
+                    }
                 }
+                */
 
                 ProductCategory::deleteAll(['product_uuid' => $product->uuid]);
                 $this->saveCategory($product, trim($this->category), 1);

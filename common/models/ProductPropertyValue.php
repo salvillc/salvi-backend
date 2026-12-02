@@ -1,6 +1,7 @@
 <?php
 namespace common\models;
 
+use common\helpers\FilterCacheHelper;
 use yii\db\ActiveRecord;
 
 class ProductPropertyValue extends ActiveRecord
@@ -46,6 +47,18 @@ class ProductPropertyValue extends ActiveRecord
 
     public function getProductFilters()
     {
-        return $this->hasMany(ProductFilter::class, ['value_id' => 'id']);
+        return $this->hasMany(ProductFilters::class, ['value_id' => 'id']);
+    }
+
+    public function afterSave($insert, $changedAttributes)
+    {
+        parent::afterSave($insert, $changedAttributes);
+        FilterCacheHelper::invalidate();
+    }
+
+    public function afterDelete()
+    {
+        parent::afterDelete();
+        FilterCacheHelper::invalidate();
     }
 }

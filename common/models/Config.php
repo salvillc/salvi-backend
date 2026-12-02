@@ -15,6 +15,7 @@ class Config extends \yii\db\ActiveRecord
 {
     const MARKUP = 1;
     const ADMIN_TOTAL_ORDERS = 2;
+    const IMPORT_PROPS_ENABLED = 3;
 
     /**
      * {@inheritdoc}
@@ -88,5 +89,19 @@ class Config extends \yii\db\ActiveRecord
         $key = __CLASS__ . '_' . $param;
         $cache->delete($key);
         return $model->save();
+    }
+
+    /**
+     * Whether 1C product import should process the `props` array into filters.
+     *
+     * @return bool
+     */
+    public static function isImportPropsEnabled()
+    {
+        $val = self::getValue(self::IMPORT_PROPS_ENABLED);
+        if ($val === false) {
+            return true;
+        }
+        return (string)$val === '1' || $val === 1 || $val === true;
     }
 }
