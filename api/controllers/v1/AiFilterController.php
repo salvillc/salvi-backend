@@ -102,6 +102,47 @@ class AiFilterController extends PublicController
             }
         }
 
+        if (array_key_exists('is_available', $data) && $data['is_available'] !== '' && $data['is_available'] !== null) {
+            $isAvailable = filter_var($data['is_available'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($isAvailable !== null) {
+                $query->andWhere($isAvailable
+                    ? ['product.deleted' => Product::STATUS_ACTIVE]
+                    : ['!=', 'product.deleted', Product::STATUS_ACTIVE]
+                );
+            }
+        }
+
+        if (array_key_exists('is_visible', $data) && $data['is_visible'] !== '' && $data['is_visible'] !== null) {
+            $isVisible = filter_var($data['is_visible'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($isVisible !== null) {
+                $query->andWhere($isVisible
+                    ? ['!=', 'product.deleted', Product::STATUS_HIDDEN]
+                    : ['product.deleted' => Product::STATUS_HIDDEN]
+                );
+            }
+        }
+
+        if (array_key_exists('in_stock', $data) && $data['in_stock'] !== '' && $data['in_stock'] !== null) {
+            $inStock = filter_var($data['in_stock'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($inStock !== null) {
+                if ($inStock) {
+                    $query->andWhere([
+                        'or',
+                        ['>', 'product.leftovers', 0],
+                        ['>', 'product.leftovers_salvi', 0],
+                        ['>', 'product.leftovers_supplier', 0],
+                    ]);
+                } else {
+                    $query->andWhere([
+                        'and',
+                        ['<=', new Expression('COALESCE(product.leftovers, 0)'), 0],
+                        ['<=', new Expression('COALESCE(product.leftovers_salvi, 0)'), 0],
+                        ['<=', new Expression('COALESCE(product.leftovers_supplier, 0)'), 0],
+                    ]);
+                }
+            }
+        }
+
         if (isset($data['category_id']) && $data['category_id'] !== '' && $data['category_id'] !== null) {
             $categoryIds = $this->normalizeIntList($data['category_id']);
             if (empty($categoryIds)) {
@@ -141,6 +182,8 @@ class AiFilterController extends PublicController
             ->with([
                 'brand',
                 'unit',
+                'image',
+                'images',
                 'productFilters.property',
                 'productFilters.value',
             ])
@@ -902,6 +945,9 @@ class AiFilterController extends PublicController
                             'category_id' => 'int | int[] | comma-separated string',
                             'brand_id' => 'int | int[] | comma-separated string',
                             'deleted' => '0 (active) | 1 (not available) | 2 (hidden) | int[] | comma-separated string',
+                            'is_available' => 'bool (true/1 => deleted=0; false/0 => deleted!=0)',
+                            'is_visible' => 'bool (true/1 => deleted!=2; false/0 => deleted=2)',
+                            'in_stock' => 'bool (true/1 => leftovers>0 or leftovers_salvi>0 or leftovers_supplier>0; false/0 => all<=0)',
                             'has_filters' => 'bool (true/1 or false/0)',
                             'filters' => 'object map {property_id|slug|name: string|string[]} or array of {property_id|slug|property, values|value|value_ids}',
                             'page' => 'int (default 1)',
@@ -1505,6 +1551,24 @@ class AiFilterController extends PublicController
             }
         }
 
+        $images = [];
+        foreach ($product->images as $photo) {
+            $url = $this->buildProductImageUrl($photo->name);
+            if ($url !== null) {
+                $images[] = $url;
+            }
+        }
+
+        $imageUrl = $product->image ? $this->buildProductImageUrl($product->image->name) : null;
+        if ($imageUrl === null && !empty($images)) {
+            $imageUrl = $images[0];
+        }
+
+        $leftovers = $product->leftovers !== null ? (int)$product->leftovers : 0;
+        $leftoversSalvi = $product->leftovers_salvi !== null ? (int)$product->leftovers_salvi : 0;
+        $leftoversSupplier = $product->leftovers_supplier !== null ? (int)$product->leftovers_supplier : 0;
+        $inStock = $leftovers > 0 || $leftoversSalvi > 0 || $leftoversSupplier > 0;
+
         return [
             'id' => (int)$product->id,
             'uuid' => $product->uuid,
@@ -1512,6 +1576,8 @@ class AiFilterController extends PublicController
             'uktzed' => $product->uktzed,
             'name' => $product->name,
             'description' => $product->description,
+            'image_url' => $imageUrl,
+            'images' => $images,
             'buy_price' => (float)$product->buy_price,
             'discount_price' => (float)$product->discount_price,
             'brand_id' => $product->brand_id !== null ? (int)$product->brand_id : null,
@@ -1519,6 +1585,12 @@ class AiFilterController extends PublicController
             'unit_id' => $product->unit_id !== null ? (int)$product->unit_id : null,
             'unit_name' => $product->unit ? $product->unit->name : null,
             'deleted' => (int)$product->deleted,
+            'is_available' => (int)$product->deleted === Product::STATUS_ACTIVE,
+            'is_visible' => (int)$product->deleted !== Product::STATUS_HIDDEN,
+            'in_stock' => $inStock,
+            'leftovers' => $leftovers,
+            'leftovers_salvi' => $leftoversSalvi,
+            'leftovers_supplier' => $leftoversSupplier,
             'multiplicity' => $product->multiplicity !== null ? (float)$product->multiplicity : null,
             'strict_multiplicity' => (int)$product->strict_multiplicity,
             'sort' => $product->sort !== null ? (int)$product->sort : null,
@@ -1527,6 +1599,23 @@ class AiFilterController extends PublicController
             'categories' => $categories,
             'filters' => array_values($groupedFilters),
         ];
+    }
+
+    /**
+     * Build absolute URL for a product photo file name.
+     *
+     * @param string|null $fileName
+     * @return string|null
+     */
+    private function buildProductImageUrl($fileName)
+    {
+        $fileName = trim((string)$fileName);
+        if ($fileName === '') {
+            return null;
+        }
+
+        $path = Yii::$app->urlManager->createAbsoluteUrl(['/product/' . $fileName]);
+        return str_replace('sapi', 'api', $path);
     }
 
     /**

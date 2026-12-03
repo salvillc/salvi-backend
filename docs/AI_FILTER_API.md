@@ -56,6 +56,9 @@
 | `category_id` | `int \| int[] \| string` | ID раздела (категории), массив ID или строка через запятую |
 | `brand_id` | `int \| int[] \| string` | ID бренда, массив ID или строка через запятую |
 | `deleted` | `int \| int[] \| string` | Статус товара: `0` — активен, `1` — нет в наличии, `2` — скрыт |
+| `is_available` | `bool \| 0 \| 1` | Фильтр по доступности: `true`/`1` — только активные (`deleted = 0`), `false`/`0` — недоступные/скрытые (`deleted != 0`) |
+| `is_visible` | `bool \| 0 \| 1` | Фильтр по видимости в каталоге: `true`/`1` — не скрытые (`deleted != 2`), `false`/`0` — только скрытые (`deleted = 2`) |
+| `in_stock` | `bool \| 0 \| 1` | Фильтр по наличию остатков: `true`/`1` — хотя бы один остаток > 0 (`leftovers > 0` или `leftovers_salvi > 0` или `leftovers_supplier > 0`), `false`/`0` — все остатки `<= 0` |
 | `has_filters` | `bool \| 0 \| 1` | `true`/`1` — только товары с заполненными фильтрами; `false`/`0` — только без фильтров |
 | `filters` | `object \| array` | Фильтрация по свойствам фильтра и их вариантам (см. форматы ниже) |
 | `page` | `int` | Номер страницы (начиная с `1`, по умолчанию `1`) |
@@ -92,7 +95,8 @@
 POST /v1/ai-filter/products
 {
   "category_id": 45,
-  "deleted": 0,
+  "is_available": true,
+  "in_stock": true,
   "has_filters": true,
   "filters": {
     "Вкус": ["малиновый"]
@@ -116,6 +120,11 @@ POST /v1/ai-filter/products
         "uktzed": "0902300000",
         "name": "Чай чёрный Lovare Малина и Лимон",
         "description": "...",
+        "image_url": "https://api.salvi.ua/product/tea-676.jpg",
+        "images": [
+          "https://api.salvi.ua/product/tea-676.jpg",
+          "https://api.salvi.ua/product/tea-676-2.jpg"
+        ],
         "buy_price": 85.5,
         "discount_price": 0,
         "brand_id": 14,
@@ -123,6 +132,12 @@ POST /v1/ai-filter/products
         "unit_id": 1,
         "unit_name": "уп",
         "deleted": 0,
+        "is_available": true,
+        "is_visible": true,
+        "in_stock": true,
+        "leftovers": 999,
+        "leftovers_salvi": 15,
+        "leftovers_supplier": 50,
         "multiplicity": 1,
         "strict_multiplicity": 0,
         "sort": 100,
