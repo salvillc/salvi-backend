@@ -10,6 +10,7 @@ use yii\db\Expression;
 use yii\helpers\ArrayHelper;
 use api\helpers\AppRequestHelper;
 use common\models\CategoryFilterProperty;
+use common\models\Product;
 use common\models\ProductFilters;
 use common\models\ProductProperty;
 use common\models\ProductPropertyValue;
@@ -354,6 +355,14 @@ class CatalogFilterServiceMultiTable
         }
 
         $query->groupBy('product.id');
+    }
+
+    /**
+     * Filter products that are active/in stock (exclude out-of-stock products with deleted != 0).
+     */
+    public static function applyInStockFilter(ActiveQuery $query): ActiveQuery
+    {
+        return $query->andWhere(['product.deleted' => Product::STATUS_ACTIVE]);
     }
 
     public static function applySpecificationFilter (ActiveQuery $query, array $specifications, array $args): ActiveQuery

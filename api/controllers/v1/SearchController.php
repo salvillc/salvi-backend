@@ -908,6 +908,13 @@ class SearchController extends RestController
             $query->andWhere(['product.id' => $products]);
         }
 
+        $inStock = filter_var($AppRequestHelper->getFromPost('in_stock', false), FILTER_VALIDATE_BOOLEAN);
+
+        if ($inStock)
+        {
+            $query = CatalogFilterServiceMultiTable::applyInStockFilter($query);
+        }
+
         if ($this->categoryId)
         {
             $productIdsQuery = clone $query;
@@ -1607,7 +1614,9 @@ class SearchController extends RestController
 
             $priceTo = (float)$AppRequestHelper->getFromPost('price_to', 0);
 
-            $hasActiveFilters = ( !empty($filtersParam) && is_array($filtersParam)) || $priceFrom > 0 || $priceTo > 0;
+            $inStock = filter_var($AppRequestHelper->getFromPost('in_stock', false), FILTER_VALIDATE_BOOLEAN);
+
+            $hasActiveFilters = ( !empty($filtersParam) && is_array($filtersParam)) || $priceFrom > 0 || $priceTo > 0 || $inStock;
 
             $noFiltersCacheKey = 'GetCategoryPageNoFilters_' . md5(json_encode([
                 'category_id' => $currentCategory['id'],
@@ -1658,6 +1667,11 @@ class SearchController extends RestController
                     $args,
                     $currentCategory['id']
                 );
+
+                if ($inStock)
+                {
+                    $query = CatalogFilterServiceMultiTable::applyInStockFilter($query);
+                }
 
                 $productIdsQuery = clone $query;
 
