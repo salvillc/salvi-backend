@@ -176,15 +176,16 @@ class OrderController extends RestController
         /** @var  $user User */
         $user = Yii::$app->user->getIdentity();
         $id = ArrayHelper::getValue($this->post, 'id', 0);
+        if (empty($id)) {
+            return $this->failResponse();
+        }
         $order = Order::find()
             ->joinWith(['budget'])
             ->where(['order.id' => $id])
             ->andWhere(['order.company_id' => $user->company_id])
             ->andWhere(['in', 'order.status', [Order::STATUS_OPEN, Order::STATUS_MOD_APPROVE]])
             ->one();
-        if ( $order->created_by_user == $user->id && !empty($id)) {
-            if ($order != false)
-            {
+        if ($order && $order->created_by_user == $user->id) {
 
 	            $comment = ArrayHelper::getValue($this->post, 'comment', null);
 
@@ -233,9 +234,8 @@ class OrderController extends RestController
                 } else {
                     return $this->failResponse();
                 }
-            }
         }
-       // return $this->accessDenied();
+        return $this->failResponse();
     }
 
     public function actionRepeatFromStart()

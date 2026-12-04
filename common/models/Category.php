@@ -216,4 +216,15 @@ class Category extends ActiveRecord
         return $result;
     }
 
+    /**
+     * Per-category filter property sort configuration.
+     *
+     * @return ActiveQuery
+     */
+    public function getFilterProperties()
+    {
+        return $this->hasMany(CategoryFilterProperty::class, ['category_id' => 'id'])
+            ->orderBy(['sort' => SORT_ASC]);
+    }
+
 }

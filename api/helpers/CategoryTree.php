@@ -186,9 +186,13 @@ class CategoryTree
 
     public function initAllTree ($id)
     {
+        $id = (int)$id;
         $this->records = null;
-        $query = Category::find()->leftJoin(CatalogLimitation::tableName(), 'catalog_limitation.category_uuid = category.uuid AND
-                    catalog_limitation.company_id = ' . $id . ' AND catalog_limitation.specification = 0')->select([
+        $query = Category::find()->leftJoin(
+            CatalogLimitation::tableName(),
+            'catalog_limitation.category_uuid = category.uuid AND catalog_limitation.company_id = :company_id AND catalog_limitation.specification = 0',
+            [':company_id' => $id]
+        )->select([
             'category.uuid',
             'category.parent_uuid',
             'category.name',
@@ -319,21 +323,28 @@ class CategoryTree
 
         $withoutCache = false;
 
-        if(file_exists($file))
-        {
-            $fp = fopen($file, 'r');
+        try {
+            if (file_exists($file)) {
+                $fp = @fopen($file, 'r');
 
-            $timeTreeImportStart = fread($fp, filesize($file));
+                $timeTreeImportStart = ($fp && @filesize($file) > 0) ? fread($fp, filesize($file)) : 0;
 
-            if(time() - $timeTreeImportStart < 420)
-            {
-                $withoutCache = true;
+                if ($fp) {
+                    fclose($fp);
+                }
+
+                if (time() - $timeTreeImportStart < 420) {
+                    $withoutCache = true;
+                }
+
+                if (!$withoutCache) {
+                    if (file_exists($file)) {
+                        @unlink($file);
+                    }
+                }
             }
-
-            if(!$withoutCache)
-            {
-                unlink($file);
-            }
+        } catch (\Throwable $e) {
+            // Игнорируем любые сбои файловых операций, чтобы не прерывать отдачу категорий
         }
 
         if($withCache)
